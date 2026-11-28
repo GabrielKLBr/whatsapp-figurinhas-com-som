@@ -30,7 +30,6 @@ jobs:
             pkg update -y >/dev/null 2>&1
             pkg install -y nodejs-lts ffmpeg git >/dev/null 2>&1
             cp -r /projeto "$HOME/bot" && cd "$HOME/bot"
-            ffmpeg -hide_banner -encoders 2>/dev/null | grep -E "webp|opus|264" || true
             bash iniciar-termux.sh --so-preparar
             node -v && ffmpeg -hide_banner -version | head -n 1
-            npm run check'
+            npm test'   # sem typecheck: o TypeScript fica de fora da instalação do Termux (--omit=peer)
