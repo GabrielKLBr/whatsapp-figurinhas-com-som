@@ -123,7 +123,7 @@ export const log = {
 export function header(version: string, note?: string): void {
   if (TTY) process.stdout.write('\x1b[2J\x1b[3J\x1b[H');
   transient = 0;
-  const title = `${paint.bold('FIGURINHAS COM SOM')}  ${paint.gray(`v${version}`)}`;
+  const title = `${paint.bold('FIGURINHAS COM SOM')}  ${paint.gray(`v${version.replace(/^v/, '')}`)}`;
   print(['', `  ${title}`, `  ${paint.gray('─'.repeat(Math.min(46, columns() - 4)))}`]);
   if (note) print([`  ${note}`]);
 }

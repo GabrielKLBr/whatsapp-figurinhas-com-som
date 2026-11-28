@@ -46,7 +46,9 @@ function run(command, args, options = {}) {
 
 function installDependencies() {
   say('versao', 'Instalando as dependências da versão nova...');
-  const args = ['ci', '--no-audit', '--no-fund'];
+  // No Termux (Android) os pacotes opcionais com código nativo (canvas, sharp) não compilam; o bot não precisa deles.
+  const termux = process.platform === 'android' || !!process.env.TERMUX_VERSION;
+  const args = ['ci', '--no-audit', '--no-fund', ...(termux ? ['--omit=peer', '--ignore-scripts'] : [])];
   // Rodado pelo "npm start": usa o mesmo npm, sem depender do PATH nem do shell.
   const npmCli = process.env.npm_execpath;
   if (npmCli && basename(npmCli).startsWith('npm-cli')) return run(process.execPath, [npmCli, ...args]);

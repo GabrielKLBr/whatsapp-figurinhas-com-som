@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.svg" alt="Figurinhas com som: bot de WhatsApp que transforma vídeo em figurinha animada com áudio" width="100%">
+  <a href="#instalação"><img src="docs/banner.svg" alt="Figurinhas com som: bot de WhatsApp que transforma vídeo em figurinha animada com áudio" width="100%"></a>
 </p>
 
 <h1 align="center">Figurinhas com som para WhatsApp 🔊</h1>
@@ -11,7 +11,16 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/coelhobugado/whatsapp-figurinhas-com-som/releases/latest/download/whatsapp-figurinhas-com-som.zip"><b>⬇️ Baixar o bot (ZIP)</b></a> ·
+  <a href="#instalação">Como instalar</a> ·
+  <a href="#termux-android">Termux (Android)</a> ·
+  <a href="https://github.com/coelhobugado/whatsapp-figurinhas-com-som/discussions">Dúvidas</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/coelhobugado/whatsapp-figurinhas-com-som/actions/workflows/test.yml"><img src="https://github.com/coelhobugado/whatsapp-figurinhas-com-som/actions/workflows/test.yml/badge.svg" alt="testes"></a>
+  <a href="https://github.com/coelhobugado/whatsapp-figurinhas-com-som/releases/latest"><img src="https://img.shields.io/github/v/release/coelhobugado/whatsapp-figurinhas-com-som?label=vers%C3%A3o" alt="versão"></a>
+  <a href="https://github.com/coelhobugado/whatsapp-figurinhas-com-som/releases"><img src="https://img.shields.io/github/downloads/coelhobugado/whatsapp-figurinhas-com-som/total?label=downloads" alt="downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licen%C3%A7a-MIT-green" alt="Licença MIT"></a>
   <img src="https://img.shields.io/badge/node-%E2%89%A522.12-339933?logo=node.js&logoColor=white" alt="Node.js 22.12+">
   <img src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white" alt="TypeScript">
@@ -45,7 +54,8 @@ O bot roda no seu computador ou servidor, conectado a um número de WhatsApp com
 - 🔗 **Direto do link**: YouTube, TikTok ou Instagram, sem baixar nada no celular.
 - ⏱️ **Trecho exato**: `!som 0:42` ou `!som 0:42-0:47`, até de vídeos de horas (só o pedaço é baixado). Link do YouTube com tempo (`?t=42`) já começa no ponto certo.
 - 🖱️ **Instalação de 1 clique** no Windows: instala o que falta e abre o QR no navegador.
-- 🔄 **Atualiza sozinho**: confere o GitHub a cada 6 horas, instala a versão nova e reabre. Dá para desligar digitando `atualizar off` na janela do bot (ou `!atualizar off` pelo WhatsApp, para quem cuida do bot).
+- 📱 **Roda no celular**: funciona no [Termux](#termux-android) (Android), conectando por código, sem precisar de computador nem de QR.
+- 🔄 **Atualiza sozinho**: confere a cada 6 horas se saiu [versão nova](https://github.com/coelhobugado/whatsapp-figurinhas-com-som/releases), instala e reabre. Dá para desligar digitando `atualizar off` na janela do bot (ou `!atualizar off` pelo WhatsApp, para quem cuida do bot).
 - ⚡ **Rápido**: ~3–8 s por figurinha, mesmo com vídeo 1080p pesado ([veja como](#como-ficou-rápido)).
 - 🖼️ **Sem bordas pretas**: preenche o quadrado 512×512 cortando o centro, ou `inteiro` para manter a imagem toda com fundo transparente.
 - 🏷️ **Nome do pacote personalizado** ("Criada por …") gravado na figurinha.
@@ -79,7 +89,7 @@ O bot roda no seu computador ou servidor, conectado a um número de WhatsApp com
 
 **Windows**
 
-1. Nesta página, clique em **Code › Download ZIP** e extraia a pasta.
+1. **[Baixe o ZIP da versão mais nova](https://github.com/coelhobugado/whatsapp-figurinhas-com-som/releases/latest/download/whatsapp-figurinhas-com-som.zip)** e extraia a pasta.
 2. Dê dois cliques em **`INICIAR-WINDOWS.bat`**.
    - Se o Windows avisar "O Windows protegeu o computador", clique em **Mais informações › Executar assim mesmo**.
 3. Ele instala sozinho o que faltar (Node.js e FFmpeg, pelo `winget`), pergunta o nome que vai aparecer nas figurinhas e liga o bot.
@@ -89,13 +99,33 @@ Nas próximas vezes, é só dar dois cliques no mesmo arquivo. Para desligar, fe
 
 **macOS / Linux**
 
-Baixe o ZIP (ou `git clone`), abra o Terminal na pasta e rode:
+[Baixe o ZIP](https://github.com/coelhobugado/whatsapp-figurinhas-com-som/releases/latest/download/whatsapp-figurinhas-com-som.zip) (ou `git clone`), abra o Terminal na pasta e rode:
 
 ```bash
 bash iniciar-mac-linux.sh
 ```
 
 Ele confere Node.js e FFmpeg (instala pelo Homebrew ou `apt` quando dá), instala as dependências, cria o `.env` e liga o bot.
+
+<a id="termux-android"></a>
+
+**Termux (Android, sem computador)**
+
+1. Instale o **Termux** pelo [F-Droid](https://f-droid.org/packages/com.termux/) ou pelo [GitHub](https://github.com/termux/termux-app/releases) (a versão da Play Store é antiga e não funciona).
+2. Abra o Termux e cole:
+
+   ```bash
+   pkg update -y && pkg install -y git
+   git clone https://github.com/coelhobugado/whatsapp-figurinhas-com-som.git
+   cd whatsapp-figurinhas-com-som && bash iniciar-termux.sh
+   ```
+
+3. Ele instala o Node.js e o FFmpeg, pergunta o **número do bot** e mostra um **código de 8 caracteres**.
+4. No WhatsApp: **Configurações › Aparelhos conectados › Conectar um aparelho › Conectar com número de telefone** e digite o código. (Escanear QR não serve aqui: não dá para apontar a câmera para a própria tela.)
+
+Nas próximas vezes: `cd whatsapp-figurinhas-com-som && bash iniciar-termux.sh`. Deixe o Termux aberto em segundo plano; o script já pede ao Android para não pausá-lo com a tela apagada (`termux-wake-lock`). No celular o bot faz uma figurinha por vez e cada uma leva mais tempo que num computador (10–20 s).
+
+> Se o bot usa o **seu próprio número**, teste o som mandando a figurinha para outra pessoa ou grupo e ouvindo em **outro aparelho**. Há um relato em aberto ([#6](https://github.com/coelhobugado/whatsapp-figurinhas-com-som/issues/6)) de som que não toca no Termux; se acontecer com você, conte lá o resultado desse teste.
 
 ### Jeito manual (para desenvolvedores)
 
@@ -124,20 +154,22 @@ Pronto: mande um vídeo com a legenda `!som` para o número do bot.
 
 ## Atualização automática
 
+O bot só se atualiza para **versões publicadas** na [página de versões](https://github.com/coelhobugado/whatsapp-figurinhas-com-som/releases), nunca para um commit qualquer: o que chega até você passou pelos testes e foi lançado de propósito.
+
 Toda vez que você abre o bot, antes de conectar no WhatsApp, ele confere se saiu versão nova no GitHub. Se saiu, instala, reabre sozinho e já começa na versão nova. Depois, com ele ligado, confere de novo a cada 6 horas: se sair versão nova, termina os pedidos em andamento, instala e reabre. Quando as dependências mudam, ele roda o `npm ci` sozinho. Tudo aparece na mesma janela do cmd/terminal:
 
 ```
 Conferindo se há versão nova do bot...
-Versão nova encontrada (2b89efa → f3ebf34). Terminando os pedidos em andamento...
-Bot atualizado para f3ebf34 (1 mudança(s)).
+Versão nova encontrada (v0.1.0 → v0.2.0). Terminando os pedidos em andamento...
+Bot atualizado para v0.2.0.
 Reabrindo o bot com a versão nova...
 Conferindo se há versão nova do bot...
-O bot já está na versão mais nova (f3ebf34).
+O bot já está na versão mais nova (v0.2.0).
 Bot conectado.
 ``` A sessão do WhatsApp (`sessao/`) e o `.env` nunca são tocados.
 
-- **Baixou pelo ZIP**: ele baixa o pacote da versão nova do GitHub e copia por cima. Se você mudou arquivos do código, desligue a atualização, senão as mudanças são substituídas.
-- **Baixou com `git clone`**: ele faz `git pull` (só avança, `--ff-only`). Se você mudou arquivos do projeto ou tem commits que não estão no GitHub, ele não mexe em nada e só avisa no terminal.
+- **Baixou pelo ZIP**: ele baixa o pacote da versão nova (o `.tar.gz` anexado à release) e copia por cima. Se você mudou arquivos do código, desligue a atualização, senão as mudanças são substituídas.
+- **Baixou com `git clone`**: ele avança até a tag da versão mais nova (`git merge --ff-only`). Commits do `main` que ainda não viraram versão ficam de fora. Se você mudou arquivos do projeto ou tem commits que não estão no GitHub, ele não mexe em nada e só avisa no terminal.
 
 Dá para controlar de dois jeitos:
 
@@ -223,12 +255,13 @@ Quem cuida do bot manda `!erros` para ver os últimos erros, ou `!erros 3f9a1c` 
 | `ALLOWED_NUMBERS` | vazio (todos) | Números que podem usar o bot (só dígitos, com DDI e DDD, separados por vírgula). Ex.: `5511999998888`. Número brasileiro sem o 55, ou com/sem o 9 da frente, também é reconhecido. |
 | `ADMIN_NUMBERS` | vazio | Números de quem cuida do bot e pode usar o `!atualizar` (mesmo formato do `ALLOWED_NUMBERS`). O próprio número do bot sempre pode. |
 | `AUTO_UPDATE` | `true` | `false` desliga a [atualização automática](#atualização-automática). O `!atualizar off`/`on` muda esse valor. |
+| `PAIRING_NUMBER` | vazio (QR code) | Número do bot, para conectar por **código** em vez de QR. Necessário quando o bot roda no mesmo celular do WhatsApp ([Termux](#termux-android)). |
 | `STICKER_PACK_NAME` | `Criada por Dexter` | Nome que aparece ao tocar na figurinha. |
 | `STICKER_PUBLISHER` | vazio | Autor mostrado ao lado do nome. |
 | `AUTH_DIR` | `./sessao` | Onde a sessão do WhatsApp é salva. |
 | `QR_PORT` | `3999` | Porta da página local do QR. |
 | `MAX_PENDING` | `20` | Pedidos na fila no total (fazendo + esperando). |
-| `MAX_PARALLEL` | automático | Figurinhas ao mesmo tempo (1, 2 ou 3 conforme os núcleos). |
+| `MAX_PARALLEL` | automático | Figurinhas ao mesmo tempo (1, 2 ou 3 conforme os núcleos; 1 no Termux). |
 | `MAX_MESSAGE_AGE_MINUTES` | `180` | Ao voltar de uma queda, responde pedidos de até tantos minutos atrás. |
 | `MAX_MESSAGES_PER_MINUTE` | `60` | Ritmo máximo de mensagens enviadas pelo bot. |
 | `DATA_DIR` | `./dados` | Pedidos pendentes e registro de erros (não compartilhe). |
@@ -301,6 +334,7 @@ O campo 134 e o `StickerMessage.26` não existem no protobuf do [Baileys](https:
 | [`src/qr-page.ts`](src/qr-page.ts) | Página local com o QR de vinculação |
 | [`src/updater.ts`](src/updater.ts) | Atualização automática (git ou pacote do GitHub) |
 | [`scripts/iniciar-bot.mjs`](scripts/iniciar-bot.mjs) | Inicializador do `npm start`: reabre o bot depois de atualizar |
+| [`scripts/arquivar-trafego.mjs`](scripts/arquivar-trafego.mjs) | Copia views, clones e downloads para o ramo `trafego` (workflow diário) |
 
 ```bash
 npm run converter -- video.mp4 [--inteiro] [--trecho 0:42-0:47]   # gera saida/video.webp e saida/video.ogg, sem WhatsApp
@@ -337,6 +371,9 @@ Sim, o bot precisa estar rodando para responder. Se ficar fora do ar por pouco t
 |---|---|
 | "O FFmpeg instalado não tem o encoder…" | Instale um build completo do FFmpeg (veja Requisitos). |
 | QR não aparece | Abra http://localhost:3999 no navegador. |
+| Não dá para escanear o QR (o bot está no mesmo celular) | Ponha o número do bot em `PAIRING_NUMBER` no `.env`, apague a pasta `sessao/` e abra de novo: aparece um código para digitar no WhatsApp. |
+| Termux: `npm ci` falha compilando `canvas` ou `sharp` | Rode `bash iniciar-termux.sh` (ele instala sem esses pacotes opcionais), ou `npm ci --omit=peer --ignore-scripts`. |
+| Termux: o bot para com a tela apagada | Rode `termux-wake-lock` e tire o Termux da economia de bateria nas configurações do Android. |
 | O `INICIAR-WINDOWS.bat` diz que não achou o FFmpeg logo depois de instalar | Feche a janela e abra o arquivo de novo (o Windows só enxerga programas novos numa janela nova). |
 | "Não entendi o tempo…" | Use `!som 0:42` ou `!som 0:42-0:47` (minutos:segundos). |
 | Bot não responde | Rode com `DEBUG=true` e veja se as mensagens chegam; confira `ALLOWED_NUMBERS`. |
@@ -367,7 +404,8 @@ Sim, o bot precisa estar rodando para responder. Se ficar fora do ar por pouco t
 - Fast: ~3–8 s per sticker. The video is decoded once, the WebP quality level is picked by sampling, and the audio is extracted in parallel.
 - Fills the 512×512 square (center crop) or keeps the whole frame with transparent borders (`!som inteiro`).
 - Custom sticker pack name, per-user fair queue, friendly error messages, silent-audio detection, graceful fallback to a regular sticker.
-- Self-updating: checks GitHub every 6 hours (`git pull --ff-only` for clones, release tarball for ZIP installs), then restarts itself. The bot owner can turn it off with `!atualizar off` (or `AUTO_UPDATE=false`).
+- Runs on a phone: Termux (Android) is supported via `bash iniciar-termux.sh`, linking with a pairing code instead of a QR code (`PAIRING_NUMBER`).
+- Self-updating: checks every 6 hours for a new [published release](https://github.com/coelhobugado/whatsapp-figurinhas-com-som/releases) (fast-forward to the release tag for clones, release tarball for ZIP installs), then restarts itself. The bot owner can turn it off with `!atualizar off` (or `AUTO_UPDATE=false`).
 - Conversion runs locally; no third-party conversion service. Links are fetched from the platforms themselves (one TikTok fallback uses SSSTik).
 
 **Quick start:** install Node.js 22.12+ and FFmpeg (with libwebp, libopus, libx264), then:

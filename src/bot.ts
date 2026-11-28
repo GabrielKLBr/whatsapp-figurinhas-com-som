@@ -50,8 +50,15 @@ const STICKER_META = { packName: process.env.STICKER_PACK_NAME ?? 'Criada por De
 /** DEBUG=true registra a chegada de cada mensagem e o tempo das etapas (sem conteúdo; de números, só os 4 últimos dígitos de quem foi recusado). */
 const DEBUG = process.env.DEBUG === 'true';
 const CORES = availableParallelism();
-/** Figurinhas feitas ao mesmo tempo. Padrão pelo computador: 1 (até 3 núcleos), 2 (4 a 7), 3 (8 ou mais). */
-const MAX_PARALLEL = Math.max(1, Number(process.env.MAX_PARALLEL) || (CORES >= 8 ? 3 : CORES >= 4 ? 2 : 1));
+/** Rodando no Termux (Android): celular esquenta e tem menos memória, então uma figurinha por vez por padrão. */
+const TERMUX = process.platform === 'android' || !!process.env.TERMUX_VERSION;
+/** Figurinhas feitas ao mesmo tempo. Padrão pelo computador: 1 (até 3 núcleos ou celular), 2 (4 a 7), 3 (8 ou mais). */
+const MAX_PARALLEL = Math.max(1, Number(process.env.MAX_PARALLEL) || (TERMUX ? 1 : CORES >= 8 ? 3 : CORES >= 4 ? 2 : 1));
+/**
+ * Número do bot (DDI + DDD + número) para conectar por CÓDIGO em vez de QR: é o jeito de conectar quando o bot
+ * roda no mesmo celular do WhatsApp (Termux), onde não dá para escanear a própria tela.
+ */
+const PAIRING_NUMBER = phoneVariants(process.env.PAIRING_NUMBER ?? '')[0] ?? '';
 /** Pedidos na fila no total (fazendo + esperando). */
 const MAX_PENDING = Math.max(1, Number(process.env.MAX_PENDING) || 20);
 /** Ao voltar de uma queda, responde pedidos mandados até tantos minutos atrás. */
@@ -762,6 +769,40 @@ async function handleErrorsCommand(text: string, message: WAMessage, actor: stri
 
 // ---------------------------------------------------------------- conexão
 
+const pairingAsked = new WeakSet<WASocket>();
+/** Pede ao WhatsApp o código de 8 caracteres para conectar pelo número (uma vez por conexão) e mostra na janela. */
+async function showPairingCode(current: WASocket): Promise<boolean> {
+  if (pairingAsked.has(current)) return true;
+  pairingAsked.add(current);
+  try {
+    const code = await current.requestPairingCode(PAIRING_NUMBER);
+    qrShown = true;
+    header(VERSION);
+    lines(`${paint.bold('Conecte o WhatsApp do bot pelo código')}\n` +
+      `No celular: Configurações › Aparelhos conectados › Conectar um aparelho\n` +
+      `› ${paint.bold('Conectar com número de telefone')} e digite:\n\n` +
+      `      ${paint.bold(`${code.slice(0, 4)}-${code.slice(4)}`)}\n\n` +
+      paint.gray(`Número do bot: ${formatPhone(PAIRING_NUMBER)} (PAIRING_NUMBER no .env). O código vale por poucos minutos;\nse expirar, aparece outro aqui.`) + '\n');
+    return true;
+  } catch (error) {
+    log.warn('não consegui gerar o código de conexão', `${technicalText(error)} · confira o PAIRING_NUMBER no .env; vou mostrar o QR`);
+    return false;
+  }
+}
+
+/** Mostra o QR de vinculação: na janela e na página local. */
+function showQr(qr: string): void {
+  setQr(qr);
+  startQrPage(QR_PORT, { open: process.env.ABRIR_QR === 'true' });
+  // Tela limpa a cada QR novo (ele muda a cada ~20 s): só o cabeçalho, a instrução e o QR.
+  qrShown = true;
+  header(VERSION);
+  lines(`${paint.bold('Conecte o WhatsApp do bot')}\n` +
+    `No celular: Configurações › Aparelhos conectados › Conectar um aparelho\n` +
+    `e escaneie o QR abaixo ${paint.gray(`(ou abra http://localhost:${QR_PORT})`)}\n`);
+  qrcode.generate(qr, { small: true }, code => lines(code));
+}
+
 async function connect(): Promise<void> {
   await mkdir(AUTH_DIR, { recursive: true });
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
@@ -770,15 +811,8 @@ async function connect(): Promise<void> {
   current.ev.on('creds.update', () => { saveCreds().catch(error => logError('não consegui salvar a sessão do WhatsApp', error, technicalText(error))); });
   current.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
     if (qr) {
-      setQr(qr);
-      startQrPage(QR_PORT, { open: process.env.ABRIR_QR === 'true' });
-      // Tela limpa a cada QR novo (ele muda a cada ~20 s): só o cabeçalho, a instrução e o QR.
-      qrShown = true;
-      header(VERSION);
-      lines(`${paint.bold('Conecte o WhatsApp do bot')}\n` +
-        `No celular: Configurações › Aparelhos conectados › Conectar um aparelho\n` +
-        `e escaneie o QR abaixo ${paint.gray(`(ou abra http://localhost:${QR_PORT})`)}\n`);
-      qrcode.generate(qr, { small: true }, code => lines(code));
+      if (PAIRING_NUMBER) void showPairingCode(current).then(shown => { if (!shown && socket === current) showQr(qr); });
+      else showQr(qr);
     }
     if (connection === 'open') {
       reconnectAttempt = 0;

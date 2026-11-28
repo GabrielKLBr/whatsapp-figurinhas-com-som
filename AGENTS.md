@@ -60,8 +60,14 @@ O usuário típico **não é programador**. Ele quer o bot funcionando e talvez 
 
 Para desligar: `Ctrl + C` no terminal. Nas próximas vezes basta `npm start` (a sessão fica salva em `sessao/`).
 
-**Atualização:** o bot se atualiza sozinho ao abrir (antes de conectar) e depois a cada 6 horas (git `--ff-only` ou pacote
-.tar.gz do GitHub, guardando o commit em `.versao`) e reabre pelo inicializador. Para desligar: digitar `atualizar off` na janela do bot, mandar `!atualizar off` pelo
+**Atualização:** o bot se atualiza sozinho ao abrir (antes de conectar) e depois a cada 6 horas, só para **versões publicadas**
+(git `--ff-only` até a tag `v1.2.3` mais nova, ou o `.tar.gz` anexado à release mais nova, guardando a tag em `.versao`) e reabre pelo
+inicializador. Commit no `main` não chega a ninguém sozinho. **Publicar uma versão:** ajustar `version` no `package.json`, criar a tag
+`vX.Y.Z` e dar push nela; o workflow `release.yml` testa, monta o `.zip`/`.tar.gz` e cria a release. Tag com hífen (`v0.2.0-beta.1`)
+vira pré-lançamento e os bots não se atualizam para ela.
+
+**Termux (Android):** `bash iniciar-termux.sh` instala com `npm ci --omit=peer --ignore-scripts` (canvas e sharp não compilam lá) e
+conecta por código (`PAIRING_NUMBER`), porque não dá para escanear o QR na própria tela. O CI roda os testes dentro do Termux. Para desligar: digitar `atualizar off` na janela do bot, mandar `!atualizar off` pelo
 WhatsApp (só o número do bot ou `ADMIN_NUMBERS`), ou `AUTO_UPDATE=false` no `.env`. Quem instalou antes dessa função precisa
 atualizar à mão uma vez (baixar o ZIP de novo mantendo `sessao/` e `.env`, ou `git pull`).
 

@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseCommand, parseUpdateAction } from '../src/commands.js';
-import { checkForUpdate, githubRepo, installTarball, setEnvValue, VERSION_FILE } from '../src/updater.js';
+import { checkForUpdate, githubRepo, installedVersion, installTarball, releasePackageUrl, setEnvValue, VERSION_FILE } from '../src/updater.js';
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=Teste', '-c', 'user.email=teste@example.com', ...args], { cwd, stdio: 'pipe' }).toString().trim();
@@ -22,6 +22,12 @@ async function commitFile(repo: string, file: string, content: string, message: 
   git(repo, 'add', file);
   git(repo, 'commit', '-q', '-m', message);
   git(repo, 'push', '-q');
+}
+
+/** Publica uma versão: a tag "v1.2.3" no commit atual. */
+function publish(repo: string, tag: string): void {
+  git(repo, 'tag', tag);
+  git(repo, 'push', '-q', 'origin', tag);
 }
 
 test('comando !atualizar e suas opções', () => {
@@ -67,19 +73,30 @@ test('instalação pelo git: acha a versão nova, atualiza e avisa quando as dep
   await writeFile(join(user, '.env'), 'STICKER_PACK_NAME=Meu\n');
   await writeFile(join(user, '.gitignore'), '.env\n');
 
-  assert.equal((await checkForUpdate(user)).status, 'current');
+  // Sem nenhuma versão publicada, não há para onde atualizar.
+  assert.equal((await checkForUpdate(user)).status, 'skipped');
+  publish(dev, 'v1.0.0');
+  assert.deepEqual(await checkForUpdate(user), { status: 'current', version: 'v1.0.0' });
+  assert.equal(installedVersion(user), 'v1.0.0');
 
+  // Commit novo no ramo principal ainda não é uma versão: o bot fica onde está.
   await commitFile(dev, 'bot.txt', 'versão 2\n', 'segunda');
+  assert.equal((await checkForUpdate(user)).status, 'current');
+  assert.equal(await readFile(join(user, 'bot.txt'), 'utf8'), 'versão 1\n');
+
+  publish(dev, 'v1.1.0');
   let check = await checkForUpdate(user);
   assert.equal(check.status, 'available');
   if (check.status !== 'available') return;
   assert.equal(check.plan.kind, 'git');
+  assert.equal(check.plan.latest, 'v1.1.0');
   assert.equal(check.plan.changes, 1);
   assert.deepEqual(await check.plan.apply(), { dependencies: false });
   assert.equal(await readFile(join(user, 'bot.txt'), 'utf8'), 'versão 2\n');
   assert.equal(await readFile(join(user, '.env'), 'utf8'), 'STICKER_PACK_NAME=Meu\n');
 
   await commitFile(dev, 'package-lock.json', '{"v":2}\n', 'dependência nova');
+  publish(dev, 'v1.2.0');
   check = await checkForUpdate(user);
   assert.equal(check.status, 'available');
   if (check.status !== 'available') return;
@@ -88,6 +105,7 @@ test('instalação pelo git: acha a versão nova, atualiza e avisa quando as dep
 
   // Quem mexeu num arquivo do bot não tem o trabalho sobrescrito.
   await commitFile(dev, 'bot.txt', 'versão 3\n', 'terceira');
+  publish(dev, 'v1.3.0');
   await writeFile(join(user, 'bot.txt'), 'mudança minha\n');
   const dirty = await checkForUpdate(user);
   assert.equal(dirty.status, 'skipped');
@@ -117,15 +135,33 @@ test('instalação pelo ZIP: copia o pacote por cima sem tocar em .env, sessao e
   const pack_ = () => execFileSync('tar', ['-czf', '../pacote.tar.gz', 'repo-abc123'], { cwd: join(dir, 'pacote') });
   pack_();
 
-  assert.deepEqual(await installTarball(root, archive, 'a'.repeat(40)), { dependencies: false });
+  assert.deepEqual(await installTarball(root, archive, 'v1.0.0'), { dependencies: false });
   assert.equal(await readFile(join(root, 'src', 'bot.ts'), 'utf8'), 'novo');
   assert.equal(await readFile(join(root, 'src', 'novo.ts'), 'utf8'), 'arquivo novo');
   assert.equal(await readFile(join(root, '.env'), 'utf8'), 'STICKER_PACK_NAME=Meu\n');
   assert.equal(await readFile(join(root, 'sessao', 'creds.json'), 'utf8'), 'login');
-  assert.equal((await readFile(join(root, VERSION_FILE), 'utf8')).trim(), 'a'.repeat(40));
+  assert.equal((await readFile(join(root, VERSION_FILE), 'utf8')).trim(), 'v1.0.0');
+  assert.equal(installedVersion(root), 'v1.0.0');
 
   await writeFile(join(pack, 'package-lock.json'), '{"v":2}');
   pack_();
-  assert.deepEqual(await installTarball(root, archive, 'b'.repeat(40)), { dependencies: true });
+  assert.deepEqual(await installTarball(root, archive, 'v1.10.12'), { dependencies: true });
+  assert.equal(installedVersion(root), 'v1.10.12');
   assert.ok(existsSync(join(root, 'src', 'novo.ts')));
+});
+
+test('pacote da release: usa o .tar.gz anexado, ou o código-fonte da tag se não houver anexo', () => {
+  const repo = 'dono/repo';
+  const asset = 'https://github.com/dono/repo/releases/download/v1.2.3/bot.tar.gz';
+  assert.equal(releasePackageUrl(repo, { tag_name: 'v1.2.3', assets: [
+    { name: 'bot.zip', browser_download_url: 'https://github.com/dono/repo/releases/download/v1.2.3/bot.zip' },
+    { name: 'bot.tar.gz', browser_download_url: asset },
+  ] }), asset);
+  assert.equal(releasePackageUrl(repo, { tag_name: 'v1.2.3', assets: [] }), 'https://codeload.github.com/dono/repo/tar.gz/refs/tags/v1.2.3');
+  // Anexo apontando para fora do repositório não é usado.
+  assert.equal(releasePackageUrl(repo, { tag_name: 'v1.2.3', assets: [{ name: 'x.tar.gz', browser_download_url: 'https://exemplo.com/x.tar.gz' }] }),
+    'https://codeload.github.com/dono/repo/tar.gz/refs/tags/v1.2.3');
+  // Tag que não é versão (ou com caracteres estranhos) é recusada.
+  assert.equal(releasePackageUrl(repo, { tag_name: 'nightly' }), undefined);
+  assert.equal(releasePackageUrl(repo, { tag_name: 'v1.2.3/../../x' }), undefined);
 });
