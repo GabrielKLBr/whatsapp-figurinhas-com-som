@@ -37,9 +37,22 @@ fi
 ok "Node.js $(node -v)"
 
 passo 'Conferindo o FFmpeg'
-ffmpeg_ok() { tem ffmpeg && tem ffprobe && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libwebp_anim && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libopus && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libx264; }
+# Lê a lista de encoders uma vez só e procura nela (sem "ffmpeg | grep -q": com pipefail, o grep fecha o cano
+# antes de o ffmpeg terminar de escrever e a conferência falha mesmo com tudo instalado).
+faltando=''
+ffmpeg_ok() {
+  faltando='ffmpeg'; tem ffmpeg || return 1
+  faltando='ffprobe'; tem ffprobe || return 1
+  local encoders e
+  encoders="$(ffmpeg -hide_banner -encoders 2>/dev/null || true)"
+  for e in libwebp_anim libwebp libopus libx264; do
+    faltando="o encoder $e"
+    grep -q "[[:space:]]$e[[:space:]]" <<<"$encoders" || return 1
+  done
+  faltando=''
+}
 if ! ffmpeg_ok; then instalar ffmpeg ffmpeg; fi
-ffmpeg_ok || erro "O FFmpeg instalado não tem libwebp, libopus e libx264. Instale um FFmpeg completo."
+ffmpeg_ok || erro "Falta no FFmpeg instalado: $faltando. Instale um FFmpeg completo (com libwebp, libopus e libx264)."
 ok 'FFmpeg completo'
 
 passo 'Instalando as dependências do bot'
