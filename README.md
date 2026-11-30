@@ -74,6 +74,9 @@ O bot roda no seu computador ou servidor, conectado a um número de WhatsApp com
 | `!som <link>` | O mesmo, a partir de um link de **YouTube, TikTok ou Instagram**. |
 | `!som 0:42 <link>` | Começa no **0:42** e usa 10 s. `!som 0:42-1:05` usa só esse pedaço, de **até 30 s**. Também vale com vídeo enviado. |
 | `!fig` (ou `!f`, `!s`) | Figurinha comum, sem som, de foto, vídeo, GIF ou link (aceita o trecho também). |
+| `!video` (ou `!mp4`, `!v`) | **Responda a uma figurinha** com `!video` e ela vira vídeo: com o som, se for figurinha com som (a animação repete até o som acabar); animada sem som vira GIF; de imagem vira vídeo parado de 5 s. |
+| `!foto` (ou `!img`) | Responda a uma figurinha com `!foto` e ela vira foto (da animada, o primeiro quadro). |
+| `!roubar Pacote \| Autor` (ou `!renomear`) | Responda a uma figurinha e ela volta com **o seu nome de pacote** (e autor, opcional). Figurinha com som continua com som. Usou errado? O bot explica como faz. |
 | `!ajuda` | Lista os comandos. |
 | `!atualizar` | **Só para quem cuida do bot** (não aparece para os outros). Confere se há versão nova e instala agora. `!atualizar off` / `on` desliga ou liga a [atualização automática](#atualização-automática). |
 
@@ -221,6 +224,7 @@ Cada aviso de limite sai no máximo uma vez a cada 2 minutos por pessoa ou grupo
 
 - **Internet caiu:** reconecta sozinho (tenta de novo em 1 s, 2 s, 4 s… até 1 min entre tentativas, sem parar). Ao voltar, responde os pedidos mandados enquanto estava fora, de até 3 horas atrás (`MAX_MESSAGE_AGE_MINUTES`), com um "desculpe a demora".
 - **O bot caiu** (erro inesperado, falta de memória): o inicializador reabre em 2 s, 4 s, 8 s… Se cair 5 vezes em 10 minutos, para e deixa o erro na tela.
+- **Som das figurinhas:** quando alguém responde a uma figurinha com som, o WhatsApp manda só a imagem. Por isso o bot lembra o som das figurinhas que ele fez ou viu passar (em `dados/figurinhas-com-som.json`, só as chaves de download, das 1000 mais recentes) para o `!video` e o `!roubar` saírem com som.
 - **Pedidos pela metade:** ficam salvos em `dados/pedidos.json` e são retomados quando o bot volta (de queda, atualização ou do computador desligado). Um pedido que derrubou o bot duas vezes é abandonado, com aviso, para não entrar num ciclo de quedas.
 - **Computador reiniciou:** no Windows, dê dois cliques em **`LIGAR-COM-O-WINDOWS.bat`** e o bot liga sozinho (minimizado) ao entrar no Windows. Dois cliques de novo desfazem. No Linux, use um serviço (systemd) ou o `pm2`.
 
@@ -246,6 +250,8 @@ Quem cuida do bot manda `!erros` para ver os últimos erros, ou `!erros 3f9a1c` 
 | `FFMPEG`, `FFMPEG-FALTA` | O conversor falhou, ou o FFmpeg não está instalado |
 | `DISCO-CHEIO`, `MEMORIA` | Falta espaço ou memória no computador do bot |
 | `TRAVOU` | O pedido derrubou o bot duas vezes e foi abandonado |
+| `FIGURINHA-VIDEO`, `FIGURINHA-FOTO` | O `!video`/`!foto` não conseguiu converter a figurinha |
+| `FFMPEG-ANTIGO` | Figurinha animada, mas o FFmpeg instalado é antigo e não lê WebP animado (precisa de uma versão com o leitor `webp_anim`) |
 | `SESSAO-DESCONECTADA`, `SESSAO-DUPLICADA`, `NUMERO-BLOQUEADO` | Problemas de conexão que reabrir não resolve |
 | `INTERNO` | Erro não previsto: veja os detalhes com `!erros <ref>` |
 
@@ -331,6 +337,7 @@ O campo 134 e o `StickerMessage.26` não existem no protobuf do [Baileys](https:
 | [`src/limits.ts`](src/limits.ts) | Anti-flood: limite por pessoa/grupo e ritmo de envio |
 | [`src/errors.ts`](src/errors.ts) | Reconhece cada erro, dá o código curto e guarda o registro (`!erros`) |
 | [`src/pending.ts`](src/pending.ts) | Pedidos salvos em disco para retomar depois de uma queda |
+| [`src/sticker-export.ts`](src/sticker-export.ts) | Figurinha → vídeo (`!video`) ou foto (`!foto`) |
 | [`src/terminal.ts`](src/terminal.ts) | Visual da janela do bot: abertura, horário e etiquetas coloridas (OK, FIG, AVISO, ERRO…) |
 | [`src/qr-page.ts`](src/qr-page.ts) | Página local com o QR de vinculação |
 | [`src/updater.ts`](src/updater.ts) | Atualização automática (git ou pacote do GitHub) |

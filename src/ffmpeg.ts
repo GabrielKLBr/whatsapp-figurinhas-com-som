@@ -86,6 +86,17 @@ export async function probe(path: string): Promise<MediaInfo> {
   };
 }
 
+let animatedWebp: Promise<boolean> | undefined;
+/**
+ * O FFmpeg consegue LER WebP animado (figurinha animada)? Só as versões novas têm o leitor "webp_anim";
+ * nas antigas, figurinha animada não vira vídeo. Conferido uma vez e guardado.
+ */
+export function animatedWebpSupported(): Promise<boolean> {
+  animatedWebp ??= runFull(FFMPEG, ['-hide_banner', '-demuxers'], 10_000)
+    .then(({ stdout }) => /\swebp_anim\s/.test(stdout), () => false);
+  return animatedWebp;
+}
+
 /** Versão do FFmpeg instalado ("9.0.2"), para mostrar na abertura. */
 export async function ffmpegVersion(): Promise<string | undefined> {
   try {

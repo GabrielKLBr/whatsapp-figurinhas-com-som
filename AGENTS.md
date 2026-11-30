@@ -77,6 +77,9 @@ atualizar à mão uma vez (baixar o ZIP de novo mantendo `sessao/` e `.env`, ou 
 |---|---|---|
 | `!som` | `!fs`, `!figsom` | Figurinha animada **com som** (vídeo, GIF, vídeo como documento, ou link) |
 | `!fig` | `!figurinha`, `!f`, `!s` | Figurinha comum, sem som (foto, vídeo, GIF, ou link) |
+| `!video` | `!vídeo`, `!mp4`, `!v` | **Respondendo a uma figurinha**: vira MP4 (com o som se for figurinha com som; animada sem som vira GIF; de imagem, vídeo parado de 5 s). `preto` muda o fundo |
+| `!foto` | `!img`, `!imagem`, `!toimg` | Respondendo a uma figurinha: vira foto JPEG (primeiro quadro). `preto` muda o fundo |
+| `!roubar` | `!renomear`, `!take`, `!rename`, `!steal` | Respondendo a uma figurinha: `!roubar Pacote \| Autor` devolve a mesma figurinha com outro nome (mantém emojis e som). Sem figurinha citada ou sem nome, responde `STEAL_HELP` explicando como se faz (`parseStealArgs` em `src/commands.ts`, `handleSteal` em `src/bot.ts`) |
 | `!ajuda` | `!help`, `!comandos` | Lista os comandos (para quem cuida do bot, inclui o `!atualizar`) |
 | `!atualizar` | `!update` | **Só dono** (número do bot ou `ADMIN_NUMBERS`): atualiza agora; `off`/`on` desliga/liga a automática |
 | `!erros` | `!erro`, `!logs` | **Só dono**: últimos erros; `!erros <ref>` mostra o detalhe técnico de um |
@@ -126,6 +129,8 @@ Vazio em `ALLOWED_NUMBERS` = **qualquer pessoa** pode usar. O próprio número d
 | `src/limits.ts` | Anti-flood: `RateLimiter` (por pessoa/grupo) e `Pacer` (ritmo de envio, sem perder mensagens) |
 | `src/errors.ts` | `classifyError` (erro → código curto + mensagem), `ErrorLog` (`dados/erros.jsonl`, `!erros`). Erros de usuário: `ConversionError`/`LinkError` com `code` |
 | `src/terminal.ts` | Janela do bot, minimalista: `header` (limpa a tela), `log.online/ok/fail/warn/info/update/debug` (uma linha "HH:MM símbolo texto  detalhe"), `log.block` (status, erros), prompt `›` (`attachPrompt`). Cores só em terminal de verdade e sem `NO_COLOR`; sem emoji (o cmd antigo não mostra). Use `log.*` em vez de `console.log`. Cada uso aparece como "+55 ... (Nome) usou !som" (em grupo, com o nome do grupo) — números só na janela, nunca em `dados/` |
+| `src/sticker-export.ts` | `!video`/`!foto`: figurinha → MP4/JPEG com fundo branco ou preto. Animada precisa do leitor `webp_anim` do FFmpeg (`animatedWebpSupported`); sem ele, erro `FFMPEG-ANTIGO`. Animação em loop até o fim do áudio via vídeo intermediário (o WebP animado não aceita `-stream_loop`) |
+| `src/sound-sticker.ts` (receber) | `installSoundStickerDecoder`: lê o envelope 134 de figurinha com som RECEBIDA (o Baileys descartaria) e devolve como `stickerMessage` com o áudio em `soundStickerAudio` (`stickerAudio()`). Não pode mudar a decodificação das outras mensagens (há teste). Na RESPOSTA, o WhatsApp cita só a imagem: o som vem de `SoundMemory` (`dados/figurinhas-com-som.json`, pelo id da figurinha; guarda só chaves de download, as 1000 mais recentes) |
 | `src/pending.ts` | Pedidos salvos em `dados/pedidos.json` para retomar depois de queda/atualização (abandona após 2 quedas: `TRAVOU`) |
 | `scripts/ligar-com-windows.ps1` + `LIGAR-COM-O-WINDOWS.bat` | Atalho na pasta Inicializar do Windows (alterna ligado/desligado) |
 | `src/qr-page.ts` | Página local com o QR |

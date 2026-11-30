@@ -10,8 +10,9 @@ import makeWASocket, {
 import pino from 'pino';
 import qrcode from 'qrcode-terminal';
 import {
-  ADMIN_HELP_TEXT, allowedNumberWarnings, clipLength, commandArgument, findMedia, findMessageLink, formatTime, HELP_TEXT, messageText,
-  parseClip, parseCommand, parseFit, parseUpdateAction, phoneVariants, type UpdateAction,
+  ADMIN_HELP_TEXT, allowedNumberWarnings, clipLength, commandArgument, findMedia, findMessageLink, findSticker, formatTime, HELP_TEXT,
+  messageText, parseClip, parseCommand, parseFit, parseStealArgs, parseUpdateAction, phoneVariants, STEAL_HELP,
+  type MediaCommand, type StickerSource, type UpdateAction,
 } from './commands.js';
 import {
   createAnimatedSticker, createStaticSticker, MAX_INPUT_BYTES, MAX_SECONDS, MAX_SOUND_SECONDS, type StickerResult,
@@ -26,7 +27,9 @@ import { Pacer, RateLimiter } from './limits.js';
 import { PendingStore, slimMessage, type PendingJob } from './pending.js';
 import { FairQueue, TimeoutError, withTimeout, type AddResult, type RefusalReason } from './queue.js';
 import { markConnected, setQr, startQrPage } from './qr-page.js';
-import { sendSoundSticker, uploadStickerAudio } from './sound-sticker.js';
+import { installSoundStickerDecoder, sendSoundSticker, SoundMemory, stickerAudio, uploadStickerAudio } from './sound-sticker.js';
+import { parseBackground, stickerToImage, stickerToVideo } from './sticker-export.js';
+import { addStickerMetadata, inspectWebp, readStickerMetadata } from './webp.js';
 import { attachPrompt, detachPrompt, header, lines, log, paint, status } from './terminal.js';
 import {
   checkForUpdate, EXIT_CRASH, EXIT_RESTART, EXIT_RESTART_INSTALL, installedVersion, ROOT, saveEnvSetting, UPDATE_INTERVAL_MS,
@@ -102,6 +105,8 @@ const stats = { stickers: 0, failures: 0, since: Date.now() };
 
 const errorLog = new ErrorLog(DATA_DIR);
 const pending = new PendingStore(DATA_DIR);
+/** Som das figurinhas com som que o bot viu (para o !video achar o som quando alguém responde a uma delas). */
+const soundMemory = new SoundMemory(DATA_DIR);
 const pacer = new Pacer(MAX_MESSAGES_PER_MINUTE, 20);
 const personLimiter = new RateLimiter(PERSON_PER_MINUTE, 60_000);
 const groupLimiter = new RateLimiter(GROUP_PER_MINUTE, 60_000);
@@ -294,7 +299,7 @@ async function trySoundSticker(message: WAMessage, media: { gif: boolean }, resu
   }
   let attempt = 0;
   try {
-    await retryOnce(async () => {
+    const sent = await retryOnce(async () => {
       await pacer.wait();
       // Na 1ª tentativa usa o áudio que já subiu durante a conversão; na 2ª sobe de novo.
       return sendSoundSticker(socket, message.key.remoteJid!, {
@@ -302,6 +307,7 @@ async function trySoundSticker(message: WAMessage, media: { gif: boolean }, resu
         uploadedAudio: attempt++ === 0 ? uploadedAudio : undefined,
       });
     }, 'Envio com som');
+    soundMemory.remember(sent.id, sent.audio);
     return { sent: true };
   } catch (error) {
     const { footer, code, ref } = reportError(new SendError(technicalText(error), { cause: error }), '!som (envio com som)',
@@ -324,8 +330,160 @@ function clipNotice(result: StickerResult, startOffset: number, explicit: boolea
   return undefined;
 }
 
+/** Envia vídeo/foto citando o pedido (tenta de novo uma vez; falha vira SendError). */
+async function sendMedia(message: WAMessage, content: Parameters<WASocket['sendMessage']>[1]): Promise<void> {
+  try {
+    await retryOnce(() => send(message.key.remoteJid!, content, { quoted: message }), 'Envio');
+  } catch (error) {
+    throw new SendError(technicalText(error), { cause: error });
+  }
+}
+
+/**
+ * Som da figurinha citada, se for figurinha com som. Na resposta o WhatsApp copia só a imagem, então o som
+ * vem da memória (figurinhas que o bot viu ou fez). Se o download falhar, devolve undefined e explica em `notices`.
+ */
+async function stickerSound(source: StickerSource, name: string, context: ErrorContext, notices: string[], whatHappens: string): Promise<Buffer | undefined> {
+  const audioMessage = source.audio ?? soundMemory.get(source.message.key.id);
+  if (!audioMessage) return undefined;
+  return downloadMediaMessage({ key: source.message.key, message: { audioMessage } }, 'buffer',
+    { options: { signal: AbortSignal.timeout(60_000) } }, { logger, reuploadRequest: socket.updateMediaMessage })
+    .catch((error: unknown) => {
+      const { footer } = reportError(new DownloadError(technicalText(error), { cause: error }), `${name} (som)`,
+        { context, code: 'WA-DOWNLOAD', silent: true });
+      notices.push(`Não consegui baixar o som dessa figurinha, então ${whatHappens}. ${footer}`);
+      return undefined;
+    });
+}
+
+/** !roubar: devolve a mesma figurinha (com o som, se tiver) com outro nome de pacote e autor. */
+async function handleSteal(job: PendingJob): Promise<void> {
+  const { text, message } = job;
+  const source = findSticker(message)!;
+  const names = parseStealArgs(text)!;
+  const actor = await who(message);
+  const name = commandName('roubar');
+  const started = performance.now();
+  const late = Date.now() - job.sentAt > LATE_MS;
+  const context: ErrorContext = {
+    comando: name,
+    origem: source.audio ? 'figurinha com som' : source.animated ? 'figurinha animada' : 'figurinha',
+    conversa: isGroup(message.key.remoteJid) ? 'grupo' : 'privado',
+  };
+  void react(message, '⏳');
+
+  const work = async () => {
+    const webp = await download(source.message);
+    let info: ReturnType<typeof inspectWebp>;
+    try { info = inspectWebp(webp); }
+    catch { throw new ConversionError('Essa figurinha veio num formato que não consigo abrir.', 'ARQUIVO-ILEGIVEL'); }
+    // Mantém os emojis que a figurinha já tinha (o WhatsApp usa nas sugestões).
+    let emojis: string[] | undefined;
+    try { const old = readStickerMetadata(webp)?.emojis; if (Array.isArray(old)) emojis = old.filter((e): e is string => typeof e === 'string'); }
+    catch { /* sem metadados antigos */ }
+    const sticker = addStickerMetadata(webp, { packName: names.pack, publisher: names.author ?? '', emojis });
+    const notices: string[] = late ? [LATE_TEXT] : [];
+    const audio = await stickerSound(source, name, context, notices, 'ela saiu sem som');
+    const result: StickerResult = { sticker, animated: info.animated, durationMs: info.durationMs, trimmed: false, hasAudio: !!audio, audio };
+    let withSound = false;
+    if (audio) {
+      const sound = await trySoundSticker(message, { gif: false }, result, undefined, context);
+      withSound = sound.sent;
+      if (sound.notice) notices.push(sound.notice);
+    }
+    if (!withSound) await sendPlainSticker(message, result);
+    void react(message, withSound ? '🔊' : '✅');
+    if (notices.length) await reply(message, notices.join('\n'));
+    stats.stickers++;
+    log.ok(`${actor} usou ${name}`, [`"${names.pack}"${names.author ? ` · ${names.author}` : ''}`, withSound ? 'com som' : '',
+      seconds(performance.now() - started), late ? 'respondido com atraso' : ''].filter(Boolean).join(' · '));
+  };
+
+  try {
+    await withTimeout(work(), JOB_TIMEOUT_MS);
+  } catch (error) {
+    stats.failures++;
+    const { user, footer } = reportError(error, name, { actor, context });
+    void react(message, '❌');
+    const reason = error instanceof ConversionError ? error.message : user;
+    await reply(message, `${late ? `${LATE_TEXT}\n` : ''}${reason}\n${footer}`);
+  }
+}
+
+/** !video e !foto: a figurinha citada vira vídeo (com o som, se for figurinha com som) ou foto. */
+async function handleExport(job: PendingJob, command: 'video' | 'foto'): Promise<void> {
+  const { text, message } = job;
+  const source = findSticker(message)!;
+  const actor = await who(message);
+  const name = commandName(command);
+  const jid = message.key.remoteJid!;
+  const started = performance.now();
+  const late = Date.now() - job.sentAt > LATE_MS;
+  const background = parseBackground(text);
+  const context: ErrorContext = {
+    comando: name,
+    origem: source.audio ? 'figurinha com som' : source.animated ? 'figurinha animada' : 'figurinha',
+    conversa: isGroup(jid) ? 'grupo' : 'privado',
+    tentativa: job.attempts > 1 ? job.attempts : undefined,
+  };
+  void react(message, '⏳');
+
+  const work = async () => {
+    const webp = await download(source.message);
+    const notices: string[] = late ? [LATE_TEXT] : [];
+    if (command === 'foto') {
+      const photo = await stickerToImage(webp, { background });
+      await sendMedia(message, { image: photo.image, jpegThumbnail: photo.thumbnail.toString('base64'), width: photo.width, height: photo.height });
+      void react(message, '✅');
+      if (notices.length) await reply(message, notices.join('\n'));
+      stats.stickers++;
+      log.ok(`${actor} usou ${name}`, [`foto · ${seconds(performance.now() - started)}`, late ? 'respondido com atraso' : ''].filter(Boolean).join(' · '));
+      return;
+    }
+    // Figurinha com som: baixa também o áudio. Se falhar, o vídeo sai sem som (e a pessoa fica sabendo).
+    const audio = await stickerSound(source, name, context, notices, 'o vídeo saiu sem som');
+    const video = await stickerToVideo(webp, { audio, background });
+    await sendMedia(message, {
+      video: video.video, gifPlayback: video.gif, jpegThumbnail: video.thumbnail.toString('base64'),
+      seconds: Math.max(1, Math.round(video.seconds)), width: video.width, height: video.height,
+    } as Parameters<WASocket['sendMessage']>[1]);
+    void react(message, video.hasAudio ? '🔊' : '✅');
+    if (notices.length) await reply(message, notices.join('\n'));
+    stats.stickers++;
+    log.ok(`${actor} usou ${name}`, [
+      video.hasAudio ? 'vídeo com som' : video.gif ? 'GIF' : 'vídeo', `${Math.round(video.seconds)} s de duração`,
+      seconds(performance.now() - started), late ? 'respondido com atraso' : '',
+    ].filter(Boolean).join(' · '));
+  };
+
+  try {
+    await withTimeout(work(), JOB_TIMEOUT_MS);
+  } catch (error) {
+    stats.failures++;
+    const { user, footer } = reportError(error, name,
+      { actor, context: { ...context, segundos: Math.round((performance.now() - started) / 1000) } });
+    void react(message, '❌');
+    // Aqui não é "criar figurinha": a mensagem de conversão vai direto.
+    const text = error instanceof ConversionError ? error.message : user;
+    await reply(message, `${late ? `${LATE_TEXT}\n` : ''}${text}\n${footer}`);
+  }
+}
+
 /** O pedido tem o que precisa? Devolve o texto de orientação se não tiver (sem mídia, grande demais, tempo errado). */
-function requestProblem(command: 'som' | 'figurinha', text: string, message: WAMessage): string | undefined {
+function requestProblem(command: MediaCommand, text: string, message: WAMessage): string | undefined {
+  if (command === 'roubar') {
+    // Usou errado (sem responder a uma figurinha ou sem o nome): explica como se faz.
+    const source = findSticker(message);
+    if (!source || !parseStealArgs(text)) return STEAL_HELP;
+    if (source.lottie) return 'Essa é uma figurinha animada oficial do WhatsApp, num formato que não dá para renomear.';
+    return undefined;
+  }
+  if (command === 'video' || command === 'foto') {
+    const source = findSticker(message);
+    if (!source) return `Responda a uma figurinha com *!${command}* para ela virar ${command === 'video' ? 'vídeo' : 'foto'}.`;
+    if (source.lottie) return 'Essa é uma figurinha animada oficial do WhatsApp, num formato que não dá para converter.';
+    return undefined;
+  }
   const media = findMedia(message);
   if (!media && !findMessageLink(message)) {
     return command === 'som'
@@ -341,9 +499,11 @@ function requestProblem(command: 'som' | 'figurinha', text: string, message: WAM
 /** Faz uma figurinha (!som ou !fig). Erros viram uma resposta curta com código e referência. */
 async function handle(job: PendingJob): Promise<void> {
   const { command, text, message } = job;
-  if (command !== 'som' && command !== 'figurinha') return;
+  if (command !== 'som' && command !== 'figurinha' && command !== 'video' && command !== 'foto' && command !== 'roubar') return;
   const problem = requestProblem(command, text, message);
   if (problem) { await reply(message, problem); return; }
+  if (command === 'video' || command === 'foto') { await handleExport(job, command); return; }
+  if (command === 'roubar') { await handleSteal(job); return; }
   const media = findMedia(message);
   const link = media ? undefined : findMessageLink(message);
   const actor = await who(message);
@@ -542,6 +702,7 @@ async function restartAfterUpdate(dependencies: boolean): Promise<void> {
   process.stdin.pause();
   await wait(1500); // deixa as últimas respostas saírem
   socket?.end(undefined);
+  soundMemory.flush();
   log.update('reabrindo na versão nova...');
   if (process.env.BOT_LAUNCHER === '1') process.exit(dependencies ? EXIT_RESTART_INSTALL : EXIT_RESTART);
   // Aberto por um "npm start" de antes do inicializador: abre o inicializador aqui mesmo, no mesmo terminal.
@@ -756,7 +917,8 @@ async function onMessage(message: WAMessage): Promise<void> {
   // Orientação (sem mídia, tempo errado...) sai na hora, sem passar pela fila.
   const problem = requestProblem(command, text, message);
   if (problem) {
-    log.info(`${actor} usou ${name}`, /16 MB/.test(problem) ? 'arquivo grande demais' : /tempo|trecho/i.test(problem) ? 'tempo inválido' : 'sem mídia · mandei como usar');
+    log.info(`${actor} usou ${name}`, command === 'roubar' ? 'usou errado · mandei como renomear'
+      : /16 MB/.test(problem) ? 'arquivo grande demais' : /tempo|trecho/i.test(problem) ? 'tempo inválido' : 'sem mídia · mandei como usar');
     await reply(message, problem);
     return;
   }
@@ -870,6 +1032,9 @@ async function connect(): Promise<void> {
   current.ev.on('messages.upsert', ({ messages, type }) => {
     for (const message of messages) {
       if (DEBUG) logArrival(type, message);
+      // Figurinha com som que passou por aqui: lembra o som dela (para um !video depois).
+      const sound = stickerAudio(normalizeMessageContent(message.message)?.stickerMessage);
+      if (sound) soundMemory.remember(message.key.id, sound);
       if (type !== 'notify' && type !== 'append') continue;
       onMessage(message).catch(error => reportError(error, 'ler mensagem'));
     }
@@ -884,6 +1049,7 @@ async function shutdown(signal: string): Promise<void> {
   clearTimeout(reconnectTimer);
   await Promise.race([queue.idle(), wait(15_000)]);
   socket?.end(undefined);
+  soundMemory.flush();
   log.ok(signal === 'SIGTERM' ? 'bot desligado' : 'bot desligado · até logo!');
   process.exit(0);
 }
@@ -895,6 +1061,7 @@ process.on('SIGTERM', () => { void shutdown('SIGTERM'); });
 process.on('unhandledRejection', error => { reportError(error, 'processo (promessa sem tratamento)'); });
 process.on('uncaughtException', error => {
   const entry = errorLog.record(error, 'processo (queda)');
+  soundMemory.flush();
   detachPrompt();
   logError(`o bot caiu  ${entry.code} · ref ${entry.ref}`, error, technicalText(error));
   process.exit(EXIT_CRASH);
@@ -927,6 +1094,8 @@ if (problems.length) {
   process.exit(1);
 }
 status(false, 'conectando...');
+// Figurinha com som recebida: lê o áudio antes que o Baileys o descarte (necessário para o !video).
+installSoundStickerDecoder();
 savedJobs = pending.load();
 for (const job of savedJobs) handled.add(job.id); // se o WhatsApp entregar a mesma mensagem de novo, não faz duas vezes
 await updateAtStartup();

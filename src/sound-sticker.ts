@@ -15,8 +15,10 @@
  * reversa do aplicativo e pode mudar em versões futuras do WhatsApp.
  */
 import { createCipheriv, createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import {
-  generateWAMessageFromContent, getMediaKeys, prepareWAMessageMedia, proto,
+  BufferJSON, generateWAMessageFromContent, getMediaKeys, prepareWAMessageMedia, proto,
   type WAMessage, type WASocket,
 } from '@whiskeysockets/baileys';
 
@@ -83,6 +85,95 @@ export function installSoundStickerEncoder(): void {
   encoderInstalled = true;
 }
 
+// ---------------------------------------------------------------- figurinha com som RECEBIDA
+
+/**
+ * Nome da propriedade onde fica o áudio de uma figurinha com som recebida (dentro do stickerMessage).
+ * É texto comum (e não Symbol) para sobreviver ao arquivo de pedidos pendentes; o protobuf ignora campos
+ * que não conhece, então ela nunca é enviada adiante.
+ */
+export const STICKER_AUDIO = 'soundStickerAudio';
+type StickerWithAudio = proto.Message.IStickerMessage & { [STICKER_AUDIO]?: proto.Message.IAudioMessage };
+
+/** O áudio de uma figurinha com som recebida (ou undefined, se for figurinha comum). */
+export function stickerAudio(sticker: proto.Message.IStickerMessage | null | undefined): proto.Message.IAudioMessage | undefined {
+  return (sticker as StickerWithAudio | null | undefined)?.[STICKER_AUDIO];
+}
+
+/** Campos "length-delimited" de primeiro nível de um protobuf: [número do campo, bytes]. */
+function lengthFields(data: Uint8Array): [number, Uint8Array][] {
+  const fields: [number, Uint8Array][] = [];
+  let pos = 0;
+  const varintAt = () => {
+    let result = 0, shift = 0, byte: number;
+    do {
+      if (pos >= data.length) throw new Error('protobuf truncado');
+      byte = data[pos++]!;
+      result += (byte & 0x7f) * 2 ** shift;
+      shift += 7;
+    } while (byte & 0x80);
+    return result;
+  };
+  while (pos < data.length) {
+    const tag = varintAt(), field = Math.floor(tag / 8), wire = tag % 8;
+    if (wire === 0) varintAt();
+    else if (wire === 1) pos += 8;
+    else if (wire === 5) pos += 4;
+    else if (wire === 2) { const size = varintAt(); fields.push([field, data.subarray(pos, pos + size)]); pos += size; }
+    else throw new Error(`tipo de campo ${wire} não suportado`);
+    if (pos > data.length) throw new Error('protobuf truncado');
+  }
+  return fields;
+}
+const fieldBytes = (data: Uint8Array, field: number) => lengthFields(data).find(([number]) => number === field)?.[1];
+
+/** Lê o envelope 134 → 1 → 26 (figurinha) → 26 (áudio) de uma Message. Undefined se não for figurinha com som. */
+export function readSoundSticker(message: Uint8Array): { sticker: proto.Message.IStickerMessage; audio?: proto.Message.IAudioMessage } | undefined {
+  try {
+    const wrapper = fieldBytes(message, FIELD_SOUND_WRAPPER);
+    const inner = wrapper && fieldBytes(wrapper, FIELD_FUTURE_PROOF_MESSAGE);
+    const stickerBytes = inner && fieldBytes(inner, FIELD_STICKER);
+    if (!stickerBytes) return undefined;
+    const audioBytes = fieldBytes(stickerBytes, FIELD_STICKER_AUDIO);
+    return {
+      sticker: proto.Message.StickerMessage.decode(stickerBytes),
+      audio: audioBytes ? proto.Message.AudioMessage.decode(audioBytes) : undefined,
+    };
+  } catch { return undefined; }
+}
+
+/** Bytes da tag do campo 134 tipo 2 (varint de 134 × 8 + 2): procura rápida antes de ler os campos. */
+const SOUND_TAG = Buffer.from([0xb2, 0x08]);
+let decoderInstalled = false;
+
+/**
+ * O Baileys joga fora os campos que não conhece, então uma figurinha com som RECEBIDA chegaria vazia.
+ * Este decoder adaptado lê o envelope 134 antes que ele se perca e devolve a mensagem como uma figurinha
+ * comum (`stickerMessage`), com o áudio guardado nela (veja `stickerAudio`). Vale também para mensagens
+ * citadas, que passam pelo mesmo decoder. As demais mensagens saem exatamente como antes (há teste).
+ */
+export function installSoundStickerDecoder(): void {
+  if (decoderInstalled) return;
+  const original = proto.Message.decode as (...args: unknown[]) => proto.Message;
+  const patched = function decode(...args: unknown[]): proto.Message {
+    const [source, length] = args as [Uint8Array | { buf: Uint8Array; pos: number } | undefined, number | undefined];
+    let bytes: Uint8Array | undefined;
+    if (source instanceof Uint8Array) bytes = source;
+    else if (source && typeof length === 'number') bytes = source.buf.subarray(source.pos, source.pos + length);
+    const message = original.apply(proto.Message, args);
+    if (bytes && !message.stickerMessage && Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).indexOf(SOUND_TAG) >= 0) {
+      const sound = readSoundSticker(bytes);
+      if (sound) {
+        if (sound.audio) (sound.sticker as StickerWithAudio)[STICKER_AUDIO] = sound.audio;
+        message.stickerMessage = sound.sticker as proto.Message.StickerMessage;
+      }
+    }
+    return message;
+  };
+  proto.Message.decode = patched as unknown as typeof proto.Message.decode;
+  decoderInstalled = true;
+}
+
 /**
  * streamingSidecar do áudio: um HMAC-SHA256 truncado em 10 bytes para cada bloco de 64 KiB
  * do arquivo cifrado, encadeado com os 16 bytes anteriores (o IV, no primeiro bloco).
@@ -129,8 +220,11 @@ export async function uploadStickerAudio(socket: WASocket, audio: Buffer): Promi
   return audioMessage;
 }
 
-/** Faz upload das duas mídias (ao mesmo tempo), monta a mensagem sonora e envia. Devolve o id da mensagem. */
-export async function sendSoundSticker(socket: WASocket, jid: string, input: SoundStickerInput): Promise<string> {
+/**
+ * Faz upload das duas mídias (ao mesmo tempo), monta a mensagem sonora e envia.
+ * Devolve o id da mensagem e o áudio enviado (para o bot lembrar o som dessa figurinha; veja SoundMemory).
+ */
+export async function sendSoundSticker(socket: WASocket, jid: string, input: SoundStickerInput): Promise<{ id: string; audio: proto.Message.IAudioMessage }> {
   if (!socket.user?.id) throw new Error('Socket ainda não autenticado.');
   const [visual, audioMessage] = await Promise.all([
     prepareWAMessageMedia({ sticker: input.sticker, isAnimated: true, width: 512, height: 512 }, uploadOptions(socket)),
@@ -147,5 +241,52 @@ export async function sendSoundSticker(socket: WASocket, jid: string, input: Sou
 
   installSoundStickerEncoder();
   await socket.relayMessage(jid, content, { messageId: message.key.id });
-  return message.key.id;
+  return { id: message.key.id, audio: audioMessage };
+}
+
+/**
+ * Memória do som das figurinhas com som vistas pelo bot (as que ele fez e as que chegaram nas conversas),
+ * em `dados/figurinhas-com-som.json`. Precisa existir porque, quando alguém RESPONDE a uma figurinha com som,
+ * o WhatsApp copia na resposta só a imagem: o som só é achado pelo id da mensagem original.
+ * Guarda as 1000 mais recentes (só as chaves para baixar o áudio, nada de conteúdo de conversa).
+ */
+export class SoundMemory {
+  private readonly items = new Map<string, proto.Message.IAudioMessage>();
+  private readonly file: string;
+  private saveTimer: NodeJS.Timeout | undefined;
+
+  constructor(dir: string, private readonly limit = 1000) {
+    this.file = join(dir, 'figurinhas-com-som.json');
+    try {
+      const saved = JSON.parse(readFileSync(this.file, 'utf8'), BufferJSON.reviver) as [string, proto.Message.IAudioMessage][];
+      for (const [id, audio] of saved) if (id && audio) this.items.set(id, audio);
+    } catch { /* ainda não há memória */ }
+  }
+
+  get size(): number { return this.items.size; }
+
+  get(id: string | null | undefined): proto.Message.IAudioMessage | undefined {
+    return id ? this.items.get(id) : undefined;
+  }
+
+  remember(id: string | null | undefined, audio: proto.Message.IAudioMessage | undefined): void {
+    if (!id || !audio?.mediaKey || !audio.directPath) return;
+    this.items.delete(id);
+    this.items.set(id, audio);
+    while (this.items.size > this.limit) this.items.delete(this.items.keys().next().value!);
+    // Grava pouco depois (várias figurinhas seguidas = uma gravação só).
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => this.flush(), 2000);
+    this.saveTimer.unref?.();
+  }
+
+  flush(): void {
+    clearTimeout(this.saveTimer);
+    try {
+      mkdirSync(dirname(this.file), { recursive: true });
+      const temp = `${this.file}.tmp`;
+      writeFileSync(temp, JSON.stringify([...this.items], BufferJSON.replacer));
+      renameSync(temp, this.file);
+    } catch { /* sem disco: fica só na memória */ }
+  }
 }

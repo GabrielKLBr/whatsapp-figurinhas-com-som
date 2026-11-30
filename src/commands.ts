@@ -1,12 +1,18 @@
 import { normalizeMessageContent, type proto, type WAMessage } from '@whiskeysockets/baileys';
 import { DEFAULT_SECONDS, MAX_SECONDS, MAX_SOUND_SECONDS, type FitMode } from './convert.js';
 import { findLink, type FoundLink } from './link-download.js';
+import { stickerAudio } from './sound-sticker.js';
 
-export type Command = 'som' | 'figurinha' | 'ajuda' | 'atualizar' | 'erros';
+export type Command = 'som' | 'figurinha' | 'video' | 'foto' | 'roubar' | 'ajuda' | 'atualizar' | 'erros';
+/** Comandos que fazem figurinha ou mexem numa (passam pela fila). */
+export type MediaCommand = 'som' | 'figurinha' | 'video' | 'foto' | 'roubar';
 
 const ALIASES: Record<string, Command> = {
   '!som': 'som', '!fs': 'som', '!figsom': 'som',
   '!fig': 'figurinha', '!figurinha': 'figurinha', '!f': 'figurinha', '!s': 'figurinha',
+  '!video': 'video', '!vídeo': 'video', '!mp4': 'video', '!v': 'video',
+  '!foto': 'foto', '!img': 'foto', '!imagem': 'foto', '!toimg': 'foto',
+  '!roubar': 'roubar', '!renomear': 'roubar', '!take': 'roubar', '!rename': 'roubar', '!steal': 'roubar',
   '!ajuda': 'ajuda', '!help': 'ajuda', '!comandos': 'ajuda',
   '!atualizar': 'atualizar', '!update': 'atualizar',
   '!erros': 'erros', '!erro': 'erros', '!logs': 'erros',
@@ -36,6 +42,17 @@ export const HELP_TEXT = [
   '`!som 0:42-1:05` → só esse pedaço (até 30 s com som)',
   '_Vale para vídeo e link. De link, sem dizer o fim, saem 10 s. Link do YouTube com ?t= já começa no ponto certo._',
   '',
+  '*FIGURINHA → VÍDEO OU FOTO* 🔁',
+  'Responda a uma figurinha com:',
+  '`!video` → vídeo (com o som, se for figurinha com som)',
+  '`!foto` → foto',
+  '_Fundo branco; para preto, use_ `!video preto` _ou_ `!foto preto`.',
+  '',
+  '*RENOMEAR FIGURINHA* ✏️',
+  'Responda a uma figurinha com:',
+  '`!roubar Nome do pacote | Seu nome`',
+  '_A figurinha volta igual (com o som, se tiver), com o seu nome._',
+  '',
   '*IMAGEM INTEIRA* 🔲',
   '`!som inteiro` ou `!fig inteiro` → não corta as bordas',
   '',
@@ -54,6 +71,32 @@ export const ADMIN_HELP_TEXT = [
   '`!erros` → últimos erros',
   '`!erros a1b2c3` → detalhes de um erro _(a ref vem na resposta de erro)_',
 ].join('\n');
+
+/** Explicação do !roubar, para quando usarem errado (sem responder a uma figurinha, ou sem o nome). */
+export const STEAL_HELP = [
+  '✏️ *Como renomear uma figurinha*',
+  '*Responda à figurinha* com o comando e o novo nome:',
+  '`!roubar Nome do pacote | Seu nome`',
+  '',
+  'Exemplos:',
+  '`!roubar Minhas figurinhas | Ana`',
+  '`!roubar Figurinhas do grupo` _(só o nome do pacote)_',
+  '',
+  '_Para responder: segure a figurinha (no computador, clique com o botão direito) e toque em Responder._',
+].join('\n');
+
+/** Nome do pacote e autor no máximo deste tamanho (o WhatsApp corta nomes longos de qualquer jeito). */
+export const MAX_STICKER_NAME = 60;
+
+/** "!roubar Meu pacote | Ana" → { pack: 'Meu pacote', author: 'Ana' }. Sem nome do pacote → undefined. */
+export function parseStealArgs(text: string): { pack: string; author?: string } | undefined {
+  const rest = text.trim().replace(/^\S+\s*/, '');
+  const clean = (value: string | undefined) => (value ?? '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, MAX_STICKER_NAME).trim();
+  const [packPart, ...authorParts] = rest.split('|');
+  const pack = clean(packPart), author = clean(authorParts.join('|'));
+  if (!pack) return undefined;
+  return author ? { pack, author } : { pack };
+}
 
 /** Texto depois do comando ("!erros a1b2c3" → "a1b2c3"), ou undefined. */
 export function commandArgument(text: string): string | undefined {
@@ -171,6 +214,12 @@ export function parseFit(text: string): FitMode {
   return text.toLowerCase().split(/\s+/).slice(1).some(t => t === 'inteiro' || t === '!inteiro') ? 'inteiro' : 'cortar';
 }
 
+/** contextInfo da mensagem (onde fica a mensagem citada, quando é uma resposta). */
+function contextOf(content: proto.IMessage | undefined): proto.IContextInfo | null | undefined {
+  return content?.extendedTextMessage?.contextInfo ?? content?.imageMessage?.contextInfo
+    ?? content?.videoMessage?.contextInfo ?? content?.documentMessage?.contextInfo;
+}
+
 export type MediaSource = { kind: 'image' | 'video'; message: WAMessage; fileLength: number; gif: boolean };
 
 function mediaOf(content: proto.IMessage | undefined): Omit<MediaSource, 'message'> | undefined {
@@ -190,8 +239,7 @@ export function findMedia(message: WAMessage): MediaSource | undefined {
   const content = normalizeMessageContent(message.message);
   const own = mediaOf(content);
   if (own) return { ...own, message };
-  const context = content?.extendedTextMessage?.contextInfo ?? content?.imageMessage?.contextInfo
-    ?? content?.videoMessage?.contextInfo ?? content?.documentMessage?.contextInfo;
+  const context = contextOf(content);
   const quotedContent = normalizeMessageContent(context?.quotedMessage);
   const quoted = mediaOf(quotedContent);
   if (!quoted || !context?.stanzaId) return undefined;
@@ -209,7 +257,34 @@ export function findMessageLink(message: WAMessage): FoundLink | undefined {
   const content = normalizeMessageContent(message.message);
   const own = findLink(messageText(content));
   if (own) return own;
-  const context = content?.extendedTextMessage?.contextInfo ?? content?.imageMessage?.contextInfo
-    ?? content?.videoMessage?.contextInfo ?? content?.documentMessage?.contextInfo;
-  return findLink(messageText(normalizeMessageContent(context?.quotedMessage)));
+  return findLink(messageText(normalizeMessageContent(contextOf(content)?.quotedMessage)));
+}
+
+export type StickerSource = {
+  /** A figurinha citada, pronta para baixar. */
+  message: WAMessage;
+  sticker: proto.Message.IStickerMessage;
+  /** Áudio, se for figurinha com som. */
+  audio?: proto.Message.IAudioMessage;
+  animated: boolean;
+  /** Figurinha "Lottie" (as animadas oficiais do WhatsApp): outro formato, que não dá para converter. */
+  lottie: boolean;
+};
+
+/** Figurinha à qual a mensagem responde (para !video e !foto). */
+export function findSticker(message: WAMessage): StickerSource | undefined {
+  const context = contextOf(normalizeMessageContent(message.message));
+  const quotedContent = normalizeMessageContent(context?.quotedMessage);
+  const sticker = quotedContent?.stickerMessage;
+  if (!sticker || !context?.stanzaId) return undefined;
+  return {
+    sticker,
+    audio: stickerAudio(sticker),
+    animated: !!sticker.isAnimated,
+    lottie: !!sticker.isLottie || sticker.mimetype === 'application/was',
+    message: {
+      key: { remoteJid: message.key.remoteJid, id: context.stanzaId, participant: context.participant ?? undefined },
+      message: quotedContent,
+    },
+  };
 }
