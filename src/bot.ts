@@ -981,7 +981,7 @@ function showQr(qr: string): void {
 async function connect(): Promise<void> {
   await mkdir(AUTH_DIR, { recursive: true });
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-  const current = makeWASocket({ auth: state, logger, markOnlineOnConnect: false, syncFullHistory: false });
+  const current = makeWASocket({ version: [2, 3000, 1054953954], auth: state, logger, markOnlineOnConnect: false, syncFullHistory: false });
   socket = current;
   current.ev.on('creds.update', () => { saveCreds().catch(error => logError('não consegui salvar a sessão do WhatsApp', error, technicalText(error))); });
   current.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
